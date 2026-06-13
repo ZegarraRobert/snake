@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Snake — Zegarra</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #0d1117;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Courier New', monospace;
+    color: #00d9ff;
+    overflow: hidden;
+  }
+
+  h1 {
+    font-size: 13px;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+    color: #ffffff33;
+    margin-bottom: 20px;
+  }
+
+  #info {
+    display: flex;
+    gap: 40px;
+    margin-bottom: 16px;
+    font-size: 13px;
+    letter-spacing: 2px;
+  }
+
+  #info span { color: #ffffff55; }
+  #info strong { color: #00d9ff; font-weight: normal; }
+
+  canvas {
+    border: 1px solid #00d9ff22;
+    background: #0d1117;
+    display: block;
+  }
+
+  #msg {
+    margin-top: 20px;
+    font-size: 12px;
+    letter-spacing: 3px;
+    color: #ffffff33;
+    height: 18px;
+    text-align: center;
+  }
+
+  #msg.active { color: #00d9ff99; }
+
+  #overlay {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    pointer-events: none;
+  }
+
+  #overlay .big {
+    font-size: 22px;
+    letter-spacing: 6px;
+    color: #00d9ff;
+  }
+
+  #overlay .sub {
+    font-size: 11px;
+    letter-spacing: 4px;
+    color: #ffffff44;
+  }
+</style>
+</head>
+<body>
+
+<h1>Zegarra · Snake</h1>
+
+<div id="info">
+  <div><span>SCORE </span><strong id="score">0</strong></div>
+  <div><span>BEST &nbsp;</span><strong id="best">0</strong></div>
+  <div><span>NIVEL </span><strong id="level">1</strong></div>
+</div>
+
+<div style="position:relative;">
+  <canvas id="c"></canvas>
+  <div id="overlay">
+    <div class="big">SNAKE</div>
+    <div class="sub">PRESIONA ESPACIO O TOCA</div>
+  </div>
+</div>
+
+<div id="msg">← ↑ → ↓ para mover · ESPACIO para pausar</div>
+
+<script>
+const C = document.getElementById('c');
+const ctx = C.getContext('2d');
+const overlay = document.getElementById('overlay');
+const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
+const levelEl = document.getElementById('level');
+const msgEl = document.getElementById('msg');
+
+const COLS = 28, ROWS = 22, CELL = 20;
+C.width = COLS * CELL;
+C.height = ROWS * CELL;
+
+const DIRS = { ArrowUp:[0,-1], ArrowDown:[0,1], ArrowLeft:[-1,0], ArrowRight:[1,0] };
+
+let snake, dir, nextDir, food, bonus, state, score, best, frame, frameCount, speed, level, particles;
+
+best = parseInt(localStorage.getItem('snake_best') || '0');
+bestEl.textContent = best;
+
+function rnd(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+
+function randomEmptyCell() {
+  let cell;
+  do {
+    cell = { x: rnd(0, COLS-1), y: rnd(0, ROWS-1) };
+  } while (snake.some(s => s.x === cell.x && s.y === cell.y));
+  return cell;
+}
+
+function spawnFood() {
+  food = randomEmptyCell();
+  food.type = 'normal';
+  // bonus food aparece aleatoriamente
+  if (Math.random() < 0.25) {
+    bonus = randomEmptyCell();
+    bonus.timer = 80;
+  } else {
+    bonus = null;
+  }
+}
+
+function init() {
+  const startX = rnd(6, COLS - 7);
+  const startY = rnd(4, ROWS - 5);
+
+  // Dirección inicial aleatoria
+  const startDirs = [[1,0],[-1,0],[0,1],[0,-1]];
+  dir = startDirs[rnd(0, 3)];
+  nextDir = [...dir];
+
+  snake = [
+    { x: startX, y: startY },
+    { x: startX - dir[0], y: startY - dir[1] },
+    { x: startX - dir[0]*2, y: startY - dir[1]*2 },
+  ];
+
+  score = 0;
+  level = 1;
+  speed = 140;
+  frame = 0;
+  frameCount = 0;
+  particles = [];
+  scoreEl.textContent = 0;
+  levelEl.textContent = 1;
+
+  spawnFood();
+  state = 'playing';
+  overlay.style.display = 'none';
+  msgEl.textContent = '← ↑ → ↓ para mover · ESPACIO para pausar';
+  msgEl.className = 'active';
+}
+
+function emitParticles(x, y, color) {
+  for (let i = 0; i < 8; i++) {
+    particles.push({
+      x: x * CELL + CELL/2,
+      y: y * CELL + CELL/2,
+      vx: (Math.random() - 0.5) * 4,
+      vy: (Math.random() - 0.5) * 4,
+      life: 1,
+      color
+    });
+  }
+}
+
+function update() {
+  if (state !== 'playing') return;
+
+  frame++;
+  if (frame < speed / 16.67) return;
+  frame = 0;
+  frameCount++;
+
+  dir = [...nextDir];
+
+  const head = { x: snake[0].x + dir[0], y: snake[0].y + dir[1] };
+
+  // Colisión con paredes
+  if (head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS) {
+    gameOver();
+    return;
+  }
+
+  // Colisión con sí mismo
+  if (snake.some(s => s.x === head.x && s.y === head.y)) {
+    gameOver();
+    return;
+  }
+
+  snake.unshift(head);
+
+  let ate = false;
+
+  if (head.x === food.x && head.y === food.y) {
+    score += 10 * level;
+    ate = true;
+    emitParticles(food.x, food.y, '#00d9ff');
+    scoreEl.textContent = score;
+    if (score > best) {
+      best = score;
+      bestEl.textContent = best;
+      localStorage.setItem('snake_best', best);
+    }
+    // Sube de nivel cada 5 comidas
+    if (frameCount % 5 === 0 && level < 10) {
+      level++;
+      levelEl.textContent = level;
+      speed = Math.max(60, 140 - (level - 1) * 9);
+    }
+    spawnFood();
+  }
+
+  if (bonus && head.x === bonus.x && head.y === bonus.y) {
+    score += 30 * level;
+    ate = true;
+    emitParticles(bonus.x, bonus.y, '#ff6b6b');
+    scoreEl.textContent = score;
+    bonus = null;
+  }
+
+  if (!ate) snake.pop();
+
+  // Countdown bonus
+  if (bonus) {
+    bonus.timer--;
+    if (bonus.timer <= 0) bonus = null;
+  }
+}
+
+function drawCell(x, y, color, alpha = 1) {
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.fillRect(x * CELL + 1, y * CELL + 1, CELL - 2, CELL - 2);
+  ctx.globalAlpha = 1;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, C.width, C.height);
+  if (!snake) return;
+
+  // Grid sutil
+  ctx.strokeStyle = '#ffffff06';
+  ctx.lineWidth = 0.5;
+  for (let x = 0; x <= COLS; x++) {
+    ctx.beginPath(); ctx.moveTo(x*CELL, 0); ctx.lineTo(x*CELL, C.height); ctx.stroke();
+  }
+  for (let y = 0; y <= ROWS; y++) {
+    ctx.beginPath(); ctx.moveTo(0, y*CELL); ctx.lineTo(C.width, y*CELL); ctx.stroke();
+  }
+
+  // Borde / paredes
+  ctx.strokeStyle = '#00d9ff33';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, C.width - 2, C.height - 2);
+  const pulse = 0.6 + Math.sin(Date.now() / 200) * 0.4;
+  ctx.globalAlpha = pulse;
+  ctx.fillStyle = '#00d9ff';
+  ctx.beginPath();
+  ctx.arc(food.x * CELL + CELL/2, food.y * CELL + CELL/2, CELL/2 - 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Comida bonus — roja parpadeante
+  if (bonus) {
+    const bpulse = 0.5 + Math.sin(Date.now() / 120) * 0.5;
+    ctx.globalAlpha = bpulse;
+    ctx.fillStyle = '#ff6b6b';
+    ctx.beginPath();
+    ctx.arc(bonus.x * CELL + CELL/2, bonus.y * CELL + CELL/2, CELL/2 - 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Contador bonus
+    ctx.fillStyle = '#ff6b6b88';
+    ctx.font = '9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(bonus.timer, bonus.x * CELL + CELL/2, bonus.y * CELL - 3);
+  }
+
+  // Serpiente
+  snake.forEach((seg, i) => {
+    const t = 1 - i / snake.length;
+    if (i === 0) {
+      // Cabeza
+      ctx.fillStyle = '#00ffcc';
+      ctx.fillRect(seg.x * CELL + 1, seg.y * CELL + 1, CELL - 2, CELL - 2);
+      // Ojos
+      const ex = dir[0], ey = dir[1];
+      ctx.fillStyle = '#0d1117';
+      const ox = dir[0] === 0 ? [-3, 3] : [dir[0] * 3, dir[0] * 3];
+      const oy = dir[1] === 0 ? [-3, 3] : [dir[1] * 3, dir[1] * 3];
+      const bx = CELL/2 + (dir[1] !== 0 ? -3 : dir[0] * 4);
+      const by = CELL/2 + (dir[0] !== 0 ? -3 : dir[1] * 4);
+      ctx.beginPath();
+      ctx.arc(seg.x * CELL + bx, seg.y * CELL + by, 2, 0, Math.PI * 2);
+      ctx.fill();
+      const bx2 = CELL/2 + (dir[1] !== 0 ? 3 : dir[0] * 4);
+      const by2 = CELL/2 + (dir[0] !== 0 ? 3 : dir[1] * 4);
+      ctx.beginPath();
+      ctx.arc(seg.x * CELL + bx2, seg.y * CELL + by2, 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const alpha = 0.3 + t * 0.7;
+      const g = Math.floor(150 + t * 87);
+      const b = Math.floor(100 + t * 155);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = `rgb(0, ${g}, ${b})`;
+      ctx.fillRect(seg.x * CELL + 2, seg.y * CELL + 2, CELL - 4, CELL - 4);
+      ctx.globalAlpha = 1;
+    }
+  });
+
+  // Partículas
+  particles.forEach((p, i) => {
+    p.x += p.vx; p.y += p.vy;
+    p.life -= 0.06;
+    if (p.life <= 0) { particles.splice(i, 1); return; }
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+    ctx.globalAlpha = 1;
+  });
+
+  // Pausa overlay
+  if (state === 'paused') {
+    ctx.fillStyle = '#0d111799';
+    ctx.fillRect(0, 0, C.width, C.height);
+    ctx.fillStyle = '#00d9ff';
+    ctx.font = '14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('PAUSA', C.width/2, C.height/2);
+    ctx.fillStyle = '#ffffff44';
+    ctx.font = '10px monospace';
+    ctx.fillText('ESPACIO para continuar', C.width/2, C.height/2 + 20);
+  }
+}
+
+function gameOver() {
+  state = 'dead';
+  overlay.style.display = 'flex';
+  overlay.innerHTML = `
+    <div class="big">GAME OVER</div>
+    <div class="sub">SCORE: ${score} &nbsp;|&nbsp; BEST: ${best}</div>
+    <div class="sub" style="margin-top:8px">ESPACIO O TOCA PARA REINICIAR</div>
+  `;
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+document.addEventListener('keydown', e => {
+  if (DIRS[e.key]) {
+    const d = DIRS[e.key];
+    // No ir en dirección contraria
+    if (d[0] !== -dir[0] || d[1] !== -dir[1]) nextDir = d;
+    e.preventDefault();
+  }
+  if (e.code === 'Space') {
+    if (state === 'idle' || state === 'dead') init();
+    else if (state === 'playing') state = 'paused';
+    else if (state === 'paused') state = 'playing';
+    e.preventDefault();
+  }
+});
+
+// Soporte touch (swipe)
+let touchStart = null;
+C.addEventListener('touchstart', e => {
+  touchStart = e.touches[0];
+  if (state === 'idle' || state === 'dead') init();
+}, { passive: true });
+
+C.addEventListener('touchend', e => {
+  if (!touchStart) return;
+  const dx = e.changedTouches[0].clientX - touchStart.clientX;
+  const dy = e.changedTouches[0].clientY - touchStart.clientY;
+  if (Math.abs(dx) > Math.abs(dy)) {
+    nextDir = dx > 0 ? [1,0] : [-1,0];
+  } else {
+    nextDir = dy > 0 ? [0,1] : [0,-1];
+  }
+  if (dir[0] === -nextDir[0] && dir[1] === -nextDir[1]) nextDir = [...dir];
+}, { passive: true });
+
+state = 'idle';
+loop();
+</script>
+</body>
+</html>
